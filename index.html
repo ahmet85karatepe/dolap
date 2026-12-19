@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dolap">
 <meta name="theme-color" content="#111111">
-<meta name="app-version" content="4">
+<meta name="app-version" content="5">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="icon" href="icon.svg">
@@ -71,6 +71,20 @@ textarea{min-height:110px;resize:vertical}
 .sheet.on{display:flex}
 .sheet .in{background:var(--bg);width:100%;max-height:94vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sab))}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* ---- Bugün ne giysem ---- */
+.advbtn{margin:0 16px 12px;width:calc(100% - 32px);background:linear-gradient(135deg,#d9bd80,#b08f4e);color:#111}
+.chips.wrap{flex-wrap:wrap;overflow:visible;padding:4px 0 8px}
+.cards{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 10px;margin:0 -4px}
+.card{flex:0 0 84%;scroll-snap-align:center;background:var(--card);border-radius:18px;padding:10px;min-width:0}
+.card h3{margin:10px 4px 4px;font-size:16px}
+.card ul{margin:4px 0 6px;padding-left:18px;color:var(--mut);font-size:13px}
+.card .pcs{font-size:14px;margin:4px 4px}
+.stage.fit{aspect-ratio:3/5;max-height:62vh;margin:0 auto;border-radius:14px}
+.stage.fit .obj{width:100%;height:100%}
+.fp{position:absolute;object-fit:contain;filter:drop-shadow(0 7px 8px rgba(0,0,0,.5));pointer-events:none}
+.fp.flat{object-fit:cover;border-radius:12px;filter:none;box-shadow:0 6px 14px #0009}
+.note{background:var(--card2);border-radius:12px;padding:10px 12px;font-size:14px;margin:8px 0}
+.sec h2{margin:16px 0 4px}
 </style>
 </head>
 <body>
@@ -78,6 +92,7 @@ textarea{min-height:110px;resize:vertical}
 <!-- DOLAP -->
 <section class="page on" id="p-closet">
   <h1>Dolabım <span class="small" id="count"></span></h1>
+  <button class="btn advbtn" id="advBtn">✨ Bugün ne giysem?</button>
   <div class="chips" id="filters"></div>
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" hidden>Dolabın boş.<br>“Ekle” sekmesinden kıyafet fotoğraflarını yükle.</div>
@@ -119,6 +134,7 @@ textarea{min-height:110px;resize:vertical}
 </nav>
 
 <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
+<div class="sheet" id="adv"><div class="in" id="advIn"></div></div>
 
 <script>
 "use strict";
@@ -279,6 +295,175 @@ $("#saveStyle").onclick=async()=>{
   try{await FB.saveStyle(t)}catch(e){}
 };
 
+/* ================= Bugün ne giysem? ================= */
+const NEUTRAL=new Set(["siyah","beyaz","gri","açık gri","koyu gri","antrasit","bej","krem","ekru","camel","kahverengi","lacivert"]);
+const HUE={"kırmızı":0,"bordo":350,"pembe":335,"turuncu":25,"sarı":50,"haki":75,"yeşil":130,"koyu yeşil":150,"mavi":215,"açık mavi":205,"mor":275};
+const PLACES=[{k:"okul",l:"🎓 Okul",f:2},{k:"is",l:"💼 İş / toplantı",f:4},{k:"gezme",l:"🚶 Günlük gezme",f:2},{k:"bulusma",l:"👥 Arkadaşlarla",f:2.5},{k:"gece",l:"🌙 Gece dışarı",f:3.5},{k:"spor",l:"🏃 Spor",f:1},{k:"davet",l:"🎩 Özel davet",f:5}];
+const HEAVY=/yün|triko|kadife|polar|kaşmir|kaban|şişme|kalın/i, LIGHT=/keten|ince|jersey|viskon|şifon/i;
+const isDenim=d=>/kot|denim/i.test((d.category||"")+" "+(d.fabric||""));
+const isNeutral=d=>NEUTRAL.has(d.color)||isDenim(d);
+const seasonOf=t=>t<10?"kış":t<17?"sonbahar":t<25?"ilkbahar":"yaz";
+
+/* stil profilinden renk tercihleri: "bordo severim" +, "sarı sevmem" − */
+function prefMap(){
+  const txt=(localStorage.getItem("style")||"").toLowerCase(),m={};
+  for(const s of txt.split(/[.!?\n;]+/)){
+    const neg=/sevmem|sevmiyorum|giymem|giymiyorum|istemem|hoşlanmam|nefret/.test(s);
+    for(const c of Object.keys(COLORS)) if(s.includes(c)) m[c]=neg?-2:0.6;
+  }
+  return m;
+}
+function baseScore(d,ctx){
+  let s=0;const main=d.layer==="top"||d.layer==="bottom"||d.layer==="onepiece";
+  s-=Math.abs((d.formality||3)-ctx.place.f)*(main?0.8:0.4);
+  const sn=seasonOf(ctx.temp),near=sn==="ilkbahar"?"sonbahar":sn==="sonbahar"?"ilkbahar":null;
+  if(d.season?.length) s+=(d.season.includes(sn)||(near&&d.season.includes(near)))?1:-0.9;
+  const txt=[d.fabric,d.name,d.category].join(" ");
+  if(ctx.temp>22&&HEAVY.test(txt)) s-=1.5;
+  if(ctx.temp<8&&LIGHT.test(txt)&&d.layer!=="outer") s-=0.8;
+  if(/şort/i.test(d.category||d.name||"")) s+=ctx.temp<18?-2.5:ctx.temp>24?0.5:0;
+  if(ctx.rain&&d.layer==="shoes"){ if(/süet/i.test(txt)) s-=2; if(d.color==="beyaz") s-=0.6 }
+  s+=ctx.pref[d.color]||0;
+  return s;
+}
+function pairScore(a,b){
+  let s=0;const na=isNeutral(a),nb=isNeutral(b);
+  if(na&&nb){s+=1;const p=[a.color,b.color].sort().join("+");if(p==="lacivert+siyah"||p==="kahverengi+siyah")s-=0.5}
+  else if(na!==nb) s+=1.3;
+  else{const ha=HUE[a.color],hb=HUE[b.color];if(ha==null||hb==null)s-=0.3;else{let dd=Math.abs(ha-hb);dd=Math.min(dd,360-dd);if(dd<30)s+=0.2;else if(dd>=150)s+=0.8;else if(dd<=70)s-=0.2;else s-=1.2}}
+  const pa=a.pattern&&a.pattern!=="düz",pb=b.pattern&&b.pattern!=="düz";if(pa&&pb)s-=1.2;
+  const rel=x=>/relaxed|oversize|bol/i.test(x.fit||"");
+  if(rel(a)&&rel(b))s-=0.4;else if(rel(a)&&/slim|regular|düz/i.test(b.fit||""))s+=0.4;
+  s+=0.4*(a.style_tags||[]).filter(t=>(b.style_tags||[]).includes(t)).length;
+  return s;
+}
+function reasons(parts,ctx){
+  const out=[],top=parts.find(p=>p.data.layer==="top"||p.data.layer==="onepiece"),bot=parts.find(p=>p.data.layer==="bottom"),outer=parts.find(p=>p.data.layer==="outer");
+  out.push(`${ctx.temp}° ${ctx.rain?"ve yağmurlu":""} hava (${seasonOf(ctx.temp)}) için uygun${outer?"; serin olduğu için dış giyim eklendi":""}.`.replace("  "," "));
+  if(top&&bot){
+    const a=top.data,b=bot.data,na=isNeutral(a),nb=isNeutral(b);
+    if(na&&nb)out.push(`${a.color} ve ${isDenim(b)?"denim":b.color}: nötr tonlar, sakin ve kolay uyum.`);
+    else if(na!==nb)out.push(`${na?b.color:a.color} vurgu rengi, ${na?a.color:isDenim(b)?"denim":b.color} nötr: dengeli.`);
+    else{const ha=HUE[a.color],hb=HUE[b.color];if(ha!=null&&hb!=null){let dd=Math.abs(ha-hb);dd=Math.min(dd,360-dd);out.push(dd>=150?"Zıt tonlar birbirini dengeliyor.":dd<30?"Yakın tonlar uyumlu.":"Renkler cesur bir birleşim.")}}
+    if(/relaxed|oversize|bol/i.test(a.fit||"")&&/slim|regular|düz/i.test(b.fit||""))out.push("Bol üst, düz alt: oran dengeli.");
+  }
+  const avg=parts.filter(p=>["top","bottom","onepiece"].includes(p.data.layer));
+  if(avg.length){const f=avg.reduce((s,p)=>s+(p.data.formality||3),0)/avg.length;out.push(`Formalite ${f.toFixed(1)}/5, “${ctx.place.l.replace(/^\S+\s/,"")}” için uygun.`)}
+  return out;
+}
+function suggest(ctx){
+  const done=items.filter(i=>i.status==="done"&&i.data);
+  const by=l=>done.filter(i=>i.data.layer===l),tops=by("top"),bots=by("bottom"),ones=by("onepiece"),outers=by("outer"),shoes=by("shoes"),acc=by("accessory");
+  const sc=i=>baseScore(i.data,ctx),combos=[];
+  for(const t of tops)for(const b of bots)combos.push({main:[t,b],s:sc(t)+sc(b)+pairScore(t.data,b.data)});
+  for(const o of ones)combos.push({main:[o],s:sc(o)*1.6+0.5});
+  combos.sort((x,y)=>y.s-x.s);
+  const picked=[],shares=(x,y)=>x.main.some(m=>y.main.includes(m));
+  for(const c of combos){if(picked.length>=3)break;if(!picked.some(p=>shares(p,c)))picked.push(c)}
+  for(const c of combos){if(picked.length>=3)break;if(!picked.includes(c)&&picked.every(p=>p.main.filter(m=>c.main.includes(m)).length<Math.max(p.main.length,c.main.length)))picked.push(c)}
+  const needOuter=ctx.temp<17||(ctx.rain&&ctx.temp<22);
+  return picked.map(c=>{
+    const parts=[...c.main];let s=c.s;
+    if(needOuter&&outers.length){const o=outers.map(x=>({x,s:sc(x)+0.6*pairScore(x.data,c.main[0].data)+(c.main[1]?0.4*pairScore(x.data,c.main[1].data):0)})).sort((a,b)=>b.s-a.s)[0];parts.push(o.x);s+=o.s*0.5}
+    if(shoes.length){const bt=c.main[1]||c.main[0];const o=shoes.map(x=>({x,s:sc(x)+(isNeutral(x.data)?0.5:-0.2)+0.4*pairScore(x.data,bt.data)})).sort((a,b)=>b.s-a.s)[0];parts.push(o.x);s+=o.s*0.4}
+    if(acc.length&&ctx.place.f>=2.5){const o=acc.map(x=>({x,s:sc(x)})).sort((a,b)=>b.s-a.s)[0];if(o.s>-1)parts.push(o.x)}
+    return {parts,score:s,why:reasons(parts,ctx)};
+  });
+}
+
+/* ---- Kombin görseli: parçaları üst üste, 3D sahnede birleştirir ---- */
+const POS={outer:{l:6,t:2,w:88,h:46,z:1,b:.82},top:{l:18,t:6,w:64,h:40,z:3},onepiece:{l:14,t:3,w:72,h:80,z:3},bottom:{l:15,t:40,w:70,h:48,z:2},shoes:{l:22,t:86,w:56,h:13,z:4},accessory:{l:70,t:62,w:26,h:14,z:5}};
+function makeFit(parts){
+  const st=el(`<div class="stage fit"><div class="floor"></div><div class="obj"></div></div>`),obj=st.querySelector(".obj");
+  for(const p of parts){
+    const L=p.data?.layer,pos=POS[L]||POS.top,im=new Image();
+    im.src=p.cutout||p.image;im.draggable=false;im.className="fp"+(p.cutout?"":" flat");
+    im.style.cssText=`left:${pos.l}%;top:${pos.t}%;width:${pos.w}%;height:${pos.h}%;z-index:${pos.z};transform:translateZ(${pos.z*7}px);${pos.b?`filter:brightness(${pos.b}) drop-shadow(0 7px 8px rgba(0,0,0,.5))`:""}`;
+    obj.appendChild(im);
+  }
+  return st;
+}
+const stops=[];
+function outfitCard(parts,title,whyList){
+  const c=el(`<div class="card"><div class="slot"></div><h3>${esc(title)}</h3><div class="pcs">${parts.map(p=>`<i class="dot" style="background:${colorHex(p.data.color)}"></i>${esc(p.data.name)}`).join("<br>")}</div><ul>${(whyList||[]).map(w=>`<li>${esc(w)}</li>`).join("")}</ul></div>`);
+  const st=makeFit(parts);c.querySelector(".slot").appendChild(st);enableSpin(st);stops.push(st._stop);
+  return c;
+}
+function closeAdv(){stops.splice(0).forEach(f=>f&&f());$("#adv").classList.remove("on")}
+$("#adv").onclick=e=>{if(e.target.id==="adv")closeAdv()};
+
+/* ---- Öneri ekranı ---- */
+let adv={temp:20,rain:false,place:PLACES[2],note:""};
+function openAdvisor(){
+  stops.splice(0).forEach(f=>f&&f());
+  const done=items.filter(i=>i.status==="done"&&i.data);
+  const s=$("#advIn");
+  s.innerHTML=`<h2 style="font-size:22px;margin:0 0 4px">✨ Bugün ne giysem?</h2>
+  <p class="small" style="margin:0 0 8px">${done.length} kayıtlı parçandan seçeceğim.</p>
+  <div class="sec"><h2>Hava</h2>
+    <div class="chips wrap" id="wchips"></div>
+    <div class="row2"><div><label>Sıcaklık (°C)</label><input id="a_temp" type="number" inputmode="numeric" value="${adv.temp}"></div>
+    <div><label>Yağmur</label><select id="a_rain"><option value="0" ${adv.rain?"":"selected"}>Yok</option><option value="1" ${adv.rain?"selected":""}>Var</option></select></div></div>
+    <button class="btn sec" id="a_geo" style="margin-top:8px">📍 Konumumdan al</button><p class="small" id="a_geoMsg"></p></div>
+  <div class="sec"><h2>Nereye?</h2><div class="chips wrap" id="pchips"></div></div>
+  <label>Not (isteğe bağlı)</label><input id="a_note" placeholder="Örn: akşam serin olacak, uzun yürüyeceğim" value="${esc(adv.note)}">
+  <button class="btn" id="a_go">Kombin öner</button>
+  <button class="btn sec" id="a_claude">Claude'a danış</button>
+  <div id="a_res"></div>
+  <button class="btn sec" id="a_close" style="margin-top:18px">Kapat</button>`;
+  const wc=$("#wchips"),pc=$("#pchips");
+  for(const [l,t] of [["☀️ Sıcak",28],["🌤️ Ilık",21],["🍂 Serin",14],["❄️ Soğuk",5]]){const b=el(`<button class="chip">${l}</button>`);b.onclick=()=>{$("#a_temp").value=t};wc.appendChild(b)}
+  const drawP=()=>{pc.innerHTML="";for(const p of PLACES){const b=el(`<button class="chip ${adv.place.k===p.k?"on":""}">${p.l}</button>`);b.onclick=()=>{adv.place=p;drawP()};pc.appendChild(b)}};drawP();
+  const read=()=>{adv.temp=+$("#a_temp").value||0;adv.rain=$("#a_rain").value==="1";adv.note=$("#a_note").value;return{temp:adv.temp,rain:adv.rain,place:adv.place,pref:prefMap()}};
+  $("#a_close").onclick=closeAdv;
+  $("#a_geo").onclick=async()=>{
+    const m=$("#a_geoMsg");m.textContent="Konum alınıyor…";
+    try{const w=await getWeather();$("#a_temp").value=w.temp;$("#a_rain").value=w.rain?"1":"0";m.textContent=`Bugün yaklaşık ${w.temp}°, ${w.rain?"yağış var":"yağış yok"} (Open-Meteo).`}
+    catch(e){m.textContent="Konum alınamadı, sıcaklığı elle seç."}
+  };
+  $("#a_go").onclick=()=>{
+    const ctx=read(),res=$("#a_res");stops.splice(0).forEach(f=>f&&f());res.innerHTML="";
+    if(!items.some(i=>i.status==="done"&&i.data?.layer==="top")&&!items.some(i=>i.status==="done"&&i.data?.layer==="onepiece")||!items.some(i=>i.status==="done"&&i.data?.layer==="bottom")&&!items.some(i=>i.status==="done"&&i.data?.layer==="onepiece")){res.innerHTML=`<div class="note">Kombin için en az bir üst ve bir alt parça gerekiyor. Ekle sekmesinden yükle.</div>`;return}
+    const list=suggest(ctx);
+    if(!list.length){res.innerHTML=`<div class="note">Uygun kombin bulunamadı.</div>`;return}
+    res.appendChild(el(`<h2 style="margin:18px 0 6px">Önerilerim</h2>`));
+    const row=el(`<div class="cards"></div>`);list.forEach((o,i)=>row.appendChild(outfitCard(o.parts,`Kombin ${i+1}`,o.why)));res.appendChild(row);
+    renderClaudeAnswer(res);
+  };
+  $("#a_claude").onclick=async()=>{
+    const ctx=read(),res=$("#a_res");
+    const wardrobe=done.map(i=>({id:i.id,name:i.data.name,layer:i.data.layer,category:i.data.category,color:i.data.color,tone:i.data.tone,pattern:i.data.pattern,fabric:i.data.fabric,fit:i.data.fit,formality:i.data.formality,season:i.data.season,tags:i.data.style_tags}));
+    res.innerHTML=`<div class="note">Gönderiliyor…</div>`;
+    try{await FB.sendRequest({weather:{temp:ctx.temp,rain:ctx.rain},place:ctx.place.l,note:adv.note,style:localStorage.getItem("style")||"",wardrobe});
+      res.innerHTML=`<div class="note">Claude'a gönderildi ✓ Ona “öneri bak” yaz, cevabı sonra buradan al.</div><button class="btn sec" id="a_pull">Claude'un cevabını al</button><div id="a_ans"></div>`;
+      $("#a_pull").onclick=async()=>{await FB.pullAnswers().catch(()=>{});renderClaudeAnswer($("#a_ans"),true)};
+    }catch(e){res.innerHTML=`<div class="note">Hata: ${esc(e.message)}</div>`}
+  };
+  $("#adv").classList.add("on");
+  renderClaudeAnswer($("#a_res"));
+}
+function renderClaudeAnswer(host,forceMsg){
+  let a=null;try{a=JSON.parse(localStorage.getItem("answer")||"null")}catch(e){}
+  const hasOld=host.querySelector(".claude-ans");if(hasOld)hasOld.remove();
+  if(!a||!a.outfits?.length){if(forceMsg)host.innerHTML=`<div class="note">Henüz cevap yok.</div>`;return}
+  const wrap=el(`<div class="claude-ans"><h2 style="margin:18px 0 6px">Claude'un önerisi</h2></div>`);
+  const row=el(`<div class="cards"></div>`);
+  a.outfits.forEach((o,i)=>{
+    const parts=(o.ids||[]).map(id=>items.find(x=>x.id===id)).filter(x=>x&&x.data);
+    if(parts.length)row.appendChild(outfitCard(parts,o.title||`Kombin ${i+1}`,o.why?[].concat(o.why):[]));
+  });
+  wrap.appendChild(row);if(a.tip)wrap.appendChild(el(`<div class="note">💡 ${esc(a.tip)}</div>`));
+  host.appendChild(wrap);
+}
+async function getWeather(){
+  const pos=await new Promise((res,rej)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(res,rej,{timeout:12000}):rej(new Error("yok")));
+  const la=pos.coords.latitude.toFixed(2),lo=pos.coords.longitude.toFixed(2);   // yaklaşık konum
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m&daily=temperature_2m_max,precipitation_sum&timezone=auto&forecast_days=1`);
+  const j=await r.json();
+  return {temp:Math.round((j.current.temperature_2m+j.daily.temperature_2m_max[0])/2),rain:(j.daily.precipitation_sum[0]||0)>0.5};
+}
+$("#advBtn").onclick=openAdvisor;
+
 /* ---- Sekmeler ---- */
 function showPage(p){
   document.querySelectorAll(".page").forEach(x=>x.classList.toggle("on",x.id==="p-"+p));
@@ -300,7 +485,7 @@ async function checkUpdate(){
     location.reload();
   }catch(e){}
 }
-async function autoPull(){try{const n=await FB.pull();if(n)setMsg(n+" parça hazır/güncellendi ✓")}catch(e){}}
+async function autoPull(){try{const n=await FB.pull();if(n)setMsg(n+" parça hazır/güncellendi ✓")}catch(e){}try{await FB.pullAnswers()}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){checkUpdate();autoPull()}});
 
 (async()=>{
@@ -345,6 +530,17 @@ window.FB={
     }
     if(n)await refresh();
     return n;
+  },
+  async sendRequest(req){
+    const c=await init(),rid=uid();
+    await c.F.setDoc(c.F.doc(c.db,"users",c.uid,"requests",rid),{status:"open",created:Date.now(),...req});
+    return rid;
+  },
+  async pullAnswers(){
+    const c=await init();let got=0;
+    const snap=await c.F.getDocs(c.F.query(c.F.collection(c.db,"users",c.uid,"requests"),c.F.where("status","==","answered")));
+    for(const d of snap.docs){const x=d.data();if(x.answer){localStorage.setItem("answer",JSON.stringify(x.answer));got++}await c.F.deleteDoc(d.ref)}
+    return got;
   },
   async remove(id){const c=await init();await c.F.deleteDoc(c.F.doc(c.db,"users",c.uid,"items",id))},
   async saveStyle(text){const c=await init();await c.F.setDoc(c.F.doc(c.db,"users",c.uid,"meta","style"),{text,updated:Date.now()})}
