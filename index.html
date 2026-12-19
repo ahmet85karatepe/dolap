@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dolap">
 <meta name="theme-color" content="#111111">
-<meta name="app-version" content="3">
+<meta name="app-version" content="4">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="icon" href="icon.svg">
@@ -300,7 +300,7 @@ async function checkUpdate(){
     location.reload();
   }catch(e){}
 }
-async function autoPull(){try{if(items.some(i=>i.status==="sent")){const n=await FB.pull();if(n)setMsg(n+" parça hazır ✓")}}catch(e){}}
+async function autoPull(){try{const n=await FB.pull();if(n)setMsg(n+" parça hazır/güncellendi ✓")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){checkUpdate();autoPull()}});
 
 (async()=>{
@@ -339,6 +339,8 @@ window.FB={
     for(const d of snap.docs){
       const x=d.data(),it=items.find(y=>y.id===d.id);
       if(it&&x.result&&it.status!=="done"){it.data=normalize(x.result);if(x.cutout)it.cutout=x.cutout;it.status="done";await dbPut(it);n++}
+      else if(it&&x.result&&x.cutout&&it.cutout!==x.cutout){it.cutout=x.cutout;await dbPut(it);n++}   // işlenmiş parçanın kesiti güncellendi
+      else if(!it&&x.result&&x.image&&x.status==="done"){await dbPut({id:d.id,image:x.image,cutout:x.cutout||null,created:x.created||Date.now(),status:"done",data:normalize(x.result)});n++}   // Claude'un eklediği yeni parça
       if(x.result)await c.F.deleteDoc(d.ref);      // buluttaki kopyayı sil
     }
     if(n)await refresh();
